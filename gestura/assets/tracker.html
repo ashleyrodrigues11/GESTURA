@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0F111A; overflow: hidden; width: 100vw; height: 100vh; }
+    video { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; opacity: 0.01; pointer-events: none; }
+    canvas { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; }
+    .mirrored { transform: scaleX(-1); }
+    #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); color: #38bdf8; font-family: monospace; font-size: 12px; background: rgba(0,0,0,0.5); padding: 4px 12px; border-radius: 20px; }
+  </style>
+</head>
+<body>
+  <video id="webcam" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="status">Starting camera...</div>
+
+  <script>
+    const video = document.getElementById('webcam');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const status = document.getElementById('status');
+
+    let combinedResults = { poseLandmarks: null, leftHandLandmarks: null, rightHandLandmarks: null };
+    let lastVideoTime = -1;
+    let isProcessing = false;
+    let skipCount = 0;
+    let currentFacingMode = 'user';
+
+    // --- MediaPipe Holistic Setup ---
+    const holistic = new Holistic({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}` });
+    holistic.setOptions({
+      modelComplexity: 1, // 1 for maximum accuracy
+      smoothLandmarks: true,
+      enableSegmentation: false,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.5
+    });
+
+    holistic.onResults(r => {
+      combinedResults.poseLandmarks = r.poseLandmarks;
+      // Direct assignment: physical left stays left, physical right stays right.
+      // This matches the data collection logic where physical left was stored in indices 99-161.
+      combinedResults.leftHandLandmarks = r.leftHandLandmarks;
+      combinedResults.rightHandLandmarks = r.rightHandLandmarks;
+    });
+
+    // --- Camera Start ---
+    async function startCamera() {
+      try {
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach(t => t.stop());
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: currentFacingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        
+        // Only mirror the UI for the front (user) camera
+        if (currentFacingMode === 'user') {
+          canvas.classList.add('mirrored');
+        } else {
+          canvas.classList.remove('mirrored');
+        }
+
+        await new Promise(resolve => { video.onloadedmetadata = () => { video.play().then(resolve); }; });
+        status.textContent = 'AI Loading...';
+        requestAnimationFrame(loop);
+      } catch (err) {
+        status.textContent = 'Camera Error: ' + err.message;
+      }
+    }
+
+    function switchCamera() {
+      currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+      startCamera();
+    }
+
+    // --- Main Loop ---
+    async function loop() {
+      if (video.videoWidth > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        ctx.globalAlpha = 0.45;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.globalAlpha = 1.0;
+
+        drawSkeleton();
+
+        // Relay the drawing natively across the WebRTC bridge using a low-weight JPEG DataURL
+        if (window.VideoSink && skipCount % 4 === 0) {
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.25);
+          window.VideoSink.postMessage(dataUrl);
+        }
+      }
+
+      if (video.currentTime !== lastVideoTime && !isProcessing) {
+        lastVideoTime = video.currentTime;
+        skipCount++;
+        
+        // Only process every 3rd frame (roughly 20-25 FPS) 
+        // This allows us to use Complexity 1 (Max Accuracy) without lag.
+        if (skipCount % 3 === 0) {
+          isProcessing = true;
+          try {
+            await holistic.send({ image: video });
+            frameCount++;
+            if (frameCount === 3) status.textContent = 'Tracking...';
+          } catch (e) {
+            console.error('Holistic error:', e);
+          }
+          isProcessing = false;
+        }
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    function drawSkeleton() {
+      if (combinedResults.poseLandmarks) {
+        drawConnectors(ctx, combinedResults.poseLandmarks, POSE_CONNECTIONS, { color: '#c084fc', lineWidth: 3 });
+        drawLandmarks(ctx, combinedResults.poseLandmarks, { color: '#38bdf8', lineWidth: 1, radius: 2 });
+      }
+      if (combinedResults.leftHandLandmarks) {
+        drawConnectors(ctx, combinedResults.leftHandLandmarks, HAND_CONNECTIONS, { color: '#f87171', lineWidth: 3 });
+        drawLandmarks(ctx, combinedResults.leftHandLandmarks, { color: '#f87171', lineWidth: 1, radius: 3 });
+      }
+      if (combinedResults.rightHandLandmarks) {
+        drawConnectors(ctx, combinedResults.rightHandLandmarks, HAND_CONNECTIONS, { color: '#bef264', lineWidth: 3 });
+        drawLandmarks(ctx, combinedResults.rightHandLandmarks, { color: '#bef264', lineWidth: 1, radius: 3 });
+      }
+
+      // Extract features and send to Flutter
+      const featuresRaw = new Array(225).fill(0);
+      let hasHands = false;
+
+      if (combinedResults.poseLandmarks && combinedResults.poseLandmarks.length === 33) {
+        const rx = combinedResults.poseLandmarks[24].x;
+        const ry = combinedResults.poseLandmarks[24].y;
+        const rz = combinedResults.poseLandmarks[24].z;
+        for (let i = 0; i < 33; i++) {
+          featuresRaw[i*3]   = combinedResults.poseLandmarks[i].x - rx;
+          featuresRaw[i*3+1] = combinedResults.poseLandmarks[i].y - ry;
+          featuresRaw[i*3+2] = combinedResults.poseLandmarks[i].z - rz;
+        }
+      }
+      if (combinedResults.leftHandLandmarks && combinedResults.leftHandLandmarks.length === 21) {
+        const wx = combinedResults.leftHandLandmarks[0].x;
+        const wy = combinedResults.leftHandLandmarks[0].y;
+        const wz = combinedResults.leftHandLandmarks[0].z;
+        for (let i = 0; i < 21; i++) {
+          featuresRaw[99 + i*3]   = combinedResults.leftHandLandmarks[i].x - wx;
+          featuresRaw[99 + i*3+1] = combinedResults.leftHandLandmarks[i].y - wy;
+          featuresRaw[99 + i*3+2] = combinedResults.leftHandLandmarks[i].z - wz;
+        }
+        hasHands = true;
+      }
+      if (combinedResults.rightHandLandmarks && combinedResults.rightHandLandmarks.length === 21) {
+        const wx = combinedResults.rightHandLandmarks[0].x;
+        const wy = combinedResults.rightHandLandmarks[0].y;
+        const wz = combinedResults.rightHandLandmarks[0].z;
+        for (let i = 0; i < 21; i++) {
+          featuresRaw[162 + i*3]   = combinedResults.rightHandLandmarks[i].x - wx;
+          featuresRaw[162 + i*3+1] = combinedResults.rightHandLandmarks[i].y - wy;
+          featuresRaw[162 + i*3+2] = combinedResults.rightHandLandmarks[i].z - wz;
+        }
+        hasHands = true;
+      }
+
+      if (hasHands && typeof FlutterChannel !== 'undefined') {
+        FlutterChannel.postMessage(JSON.stringify(featuresRaw));
+      }
+    }
+
+    // --- Global Controls for Flutter ---
+    window.startTracking = (mode) => { 
+        if (mode) currentFacingMode = mode;
+        startCamera(); 
+    };
+    window.stopTracking = () => {
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach(t => t.stop());
+          video.srcObject = null;
+        }
+        status.textContent = 'Standby';
+    };
+    window.switchCamera = () => {
+        currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+        startCamera();
+    };
+
+    // Start!
+    status.textContent = 'AI Initialized';
+  </script>
+</body>
+</html>

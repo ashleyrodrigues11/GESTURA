@@ -1,0 +1,611 @@
+# Gestura — Complete Mermaid Diagram Collection
+
+Copy-paste any of these into a Mermaid renderer (mermaid.live, VS Code Mermaid plugin, or your Word document).
+
+---
+
+## 1. High-Level System Architecture
+
+```mermaid
+graph TB
+    subgraph "Mobile App - Flutter"
+        A["Splash Screen"] --> B["Authentication"]
+        B --> C["Main Dashboard"]
+        C --> D["Sign-to-Text Module"]
+        C --> E["Text-to-Sign Module"]
+        C --> F["Dictionary Module"]
+        C --> G["Video Call Module"]
+    end
+
+    subgraph "AI Engine"
+        H["MediaPipe Holistic - WebView"] --> I["Feature Extraction - 225 landmarks"]
+        I --> J["TFLite Neural Network"]
+        J --> K["Prediction Output"]
+    end
+
+    subgraph "Backend - Firebase"
+        L["Firebase Auth"]
+        M["Cloud Firestore"]
+        N["Realtime Signaling"]
+    end
+
+    subgraph "Communication"
+        O["WebRTC P2P"]
+        P["RTCDataChannel"]
+        Q["STUN Servers"]
+    end
+
+    D --> H
+    G --> H
+    G --> O
+    B --> L
+    G --> M
+    G --> N
+    O --> Q
+```
+
+---
+
+## 2. App Navigation Flow
+
+```mermaid
+graph TD
+    A["App Launch"] --> B["Splash Screen"]
+    B --> C{"Cached Login?"}
+    C -- Yes --> D["Main Dashboard"]
+    C -- No --> E["Auth Screen"]
+    E --> F{"Login or Signup?"}
+    F -- Login --> G["Firebase SignIn"]
+    F -- Signup --> H["Firebase CreateUser"]
+    G --> I["Cache Session"]
+    H --> J["Save Profile to Firestore"]
+    J --> I
+    I --> D
+
+    D --> K["Sign-to-Text"]
+    D --> L["Text-to-Sign"]
+    D --> M["Dictionary"]
+    D --> N["Contacts Screen"]
+
+    M --> L2["Text-to-Sign - ReadOnly Mode"]
+
+    N --> O["Search Users"]
+    O --> P["Start Call"]
+    P --> Q["Video Call Screen"]
+
+    D --> R{"Incoming Call?"}
+    R -- Accept --> Q
+    R -- Decline --> D
+```
+
+---
+
+## 3. Full ML Training Pipeline
+
+```mermaid
+graph TD
+    A["Web Data Collector - hand-tracker-web"] --> B["User performs sign in front of webcam"]
+    B --> C["MediaPipe Holistic extracts 75 landmarks"]
+    C --> D["Normalize to 225-dim feature vector"]
+    D --> E["Export to CSV - 200 frames per recording"]
+    E --> F["holistic_dataset - SIGN.csv"]
+
+    F --> G["train_tflite_model.py"]
+    G --> H["Load all CSV files with glob"]
+    H --> I["Merge into single DataFrame"]
+    I --> J["Extract X - 225 features and y - labels"]
+    J --> K["LabelEncoder - encode 56 classes"]
+    K --> L["Train/Test Split - 80/20"]
+
+    L --> M["Build Keras Sequential Model"]
+    M --> N["Dense 128 ReLU"]
+    N --> O["Dropout 20%"]
+    O --> P["Dense 64 ReLU"]
+    P --> Q["Dropout 20%"]
+    Q --> R["Dense 32 ReLU"]
+    R --> S["Dense 56 Softmax"]
+
+    S --> T["Compile - Adam + SparseCategoricalCrossentropy"]
+    T --> U["Train - 50 epochs + EarlyStopping"]
+    U --> V["Evaluate on Test Set"]
+
+    V --> W["Export model.tflite - 163 KB"]
+    V --> X["Export weights.json - for web"]
+    V --> Y["Export labels.txt - 56 classes"]
+
+    W --> Z["Flutter App - assets/model.tflite"]
+    X --> AA["Web App - public/tfjs_model/weights.json"]
+```
+
+---
+
+## 4. Neural Network Architecture
+
+```mermaid
+graph LR
+    A["Input Layer\n225 features"] --> B["Dense 128\nReLU"]
+    B --> C["Dropout\n20%"]
+    C --> D["Dense 64\nReLU"]
+    D --> E["Dropout\n20%"]
+    E --> F["Dense 32\nReLU"]
+    F --> G["Output 56\nSoftmax"]
+```
+
+---
+
+## 5. On-Device Inference Pipeline
+
+```mermaid
+sequenceDiagram
+    participant Camera as Device Camera
+    participant WV as WebView - tracker.html
+    participant MP as MediaPipe Holistic
+    participant JS as JavaScript Engine
+    participant FC as FlutterChannel
+    participant TF as TFLite Interpreter
+    participant UI as Flutter UI
+
+    Camera->>WV: Raw video frames
+    WV->>MP: Send frame for processing
+    MP->>JS: Return 75 landmarks - pose + hands
+    JS->>JS: Normalize to 225-dim feature vector
+    JS->>FC: postMessage - JSON features
+    FC->>TF: Run inference on 1x225 input
+    TF->>TF: Forward pass through 4 layers
+    TF->>UI: Predicted label + confidence
+    UI->>UI: Display if confidence > 60%
+```
+
+---
+
+## 6. Feature Extraction Breakdown
+
+```mermaid
+graph LR
+    subgraph "Pose - 33 joints x 3 coords = 99"
+        A1["Shoulders"]
+        A2["Elbows"]
+        A3["Wrists"]
+        A4["Hips"]
+        A5["Knees"]
+    end
+
+    subgraph "Left Hand - 21 joints x 3 coords = 63"
+        B1["Wrist"]
+        B2["Thumb - 4 joints"]
+        B3["Index - 4 joints"]
+        B4["Middle - 4 joints"]
+        B5["Ring - 4 joints"]
+        B6["Pinky - 4 joints"]
+    end
+
+    subgraph "Right Hand - 21 joints x 3 coords = 63"
+        C1["Wrist"]
+        C2["Thumb - 4 joints"]
+        C3["Index - 4 joints"]
+        C4["Middle - 4 joints"]
+        C5["Ring - 4 joints"]
+        C6["Pinky - 4 joints"]
+    end
+
+    A1 --> D["Feature Vector\n225 dimensions"]
+    B1 --> D
+    C1 --> D
+    D --> E["TFLite Model"]
+    E --> F["Predicted Sign"]
+```
+
+---
+
+## 7. WebRTC Signaling Sequence
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Firestore as Cloud Firestore
+    participant Receiver
+
+    Note over Caller: User taps Call on contact
+    Caller->>Firestore: Create call document - status ringing
+
+    Note over Receiver: Listener detects ringing status
+    Firestore->>Receiver: Incoming call notification
+    Receiver->>Firestore: Update status accepted
+
+    Note over Caller: Creates RTCPeerConnection
+    Caller->>Caller: createOffer + setLocalDescription
+    Caller->>Firestore: Upload offer - type + sdp
+
+    Note over Receiver: Creates RTCPeerConnection
+    Firestore->>Receiver: Receive offer
+    Receiver->>Receiver: setRemoteDescription - offer
+    Receiver->>Receiver: createAnswer + setLocalDescription
+    Receiver->>Firestore: Upload answer - type + sdp
+
+    Firestore->>Caller: Receive answer
+    Caller->>Caller: setRemoteDescription - answer
+
+    Note over Caller,Receiver: ICE Candidate Exchange
+    Caller->>Firestore: Upload ICE candidates - type caller
+    Receiver->>Firestore: Upload ICE candidates - type receiver
+    Firestore->>Receiver: Receive caller candidates
+    Firestore->>Caller: Receive receiver candidates
+
+    Note over Caller,Receiver: P2P Connection Established
+    Caller->>Receiver: Direct audio + video + data streams
+```
+
+---
+
+## 8. Video Call Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Initializing: User taps Call / Accept
+
+    Initializing --> RendererSetup: Init RTCVideoRenderers
+    RendererSetup --> TFLiteLoad: Load model.tflite + labels
+    TFLiteLoad --> TrackerInit: Init WebView tracker
+    TrackerInit --> MediaCapture: getUserMedia - camera + mic
+
+    MediaCapture --> PeerSetup: Create RTCPeerConnection
+    PeerSetup --> DataChannel: Create RTCDataChannel
+
+    DataChannel --> Signaling: Start offer/answer exchange
+    Signaling --> Connecting: ICE candidates exchanged
+    Connecting --> Connected: P2P link established
+
+    Connected --> ActiveCall: Live audio + video streaming
+    ActiveCall --> MagicWand: User taps Magic Wand
+    MagicWand --> AITracking: WebView captures + processes
+    AITracking --> ActiveCall: User disables Magic Wand
+
+    ActiveCall --> EndCall: User taps Red Button
+    EndCall --> Cleanup: Fire-and-forget Firestore update
+    Cleanup --> ScreenPop: Navigator.pop - instant
+    ScreenPop --> BackgroundDispose: Dispose streams + connection
+    BackgroundDispose --> [*]
+
+    Connected --> Disconnected: Network drops
+    Disconnected --> GracePeriod: 4 second timer
+    GracePeriod --> Connected: Connection recovers
+    GracePeriod --> EndCall: Timer expires
+```
+
+---
+
+## 9. Magic Wand Data Flow
+
+```mermaid
+sequenceDiagram
+    participant User as User A - Sender
+    participant WV as WebView - tracker.html
+    participant MP as MediaPipe Holistic
+    participant Dart as Dart Backend
+    participant DC as RTCDataChannel - UDP
+    participant Remote as User B - Receiver
+    participant FS as Firestore
+
+    User->>Dart: Tap Magic Wand button
+    Dart->>FS: Update callerAITracking = true
+    Dart->>WV: startTracking - user mode
+    FS->>Remote: receiverAITracking = true event
+
+    loop Every Frame
+        WV->>MP: Send camera frame
+        MP->>WV: Return landmarks
+        WV->>WV: Draw skeleton on canvas
+        WV->>Dart: FlutterChannel - 225 features JSON
+        Dart->>Dart: TFLite inference
+        Dart->>FS: lastCaption = detected sign
+        FS->>Remote: Caption update - StreamBuilder
+    end
+
+    loop Every 4th Frame
+        WV->>Dart: VideoSink - canvas.toDataURL JPEG 25%
+        Dart->>DC: Send compressed frame
+        DC->>Remote: UDP packet with AI video
+        Remote->>Remote: Image.memory - gaplessPlayback
+    end
+
+    User->>Dart: Tap Magic Wand off
+    Dart->>FS: Update callerAITracking = false
+    Dart->>WV: stopTracking
+    Dart->>Dart: Camera restore - 5 attempts exponential backoff
+```
+
+---
+
+## 10. Camera Restore Algorithm
+
+```mermaid
+graph TD
+    A["Magic Wand Disabled"] --> B["Stop WebView Tracker"]
+    B --> C["Show Restoring... indicator"]
+    C --> D{"Attempt 0\nWait 800ms"}
+
+    D -->|Success| K["Camera Restored"]
+    D -->|Fail| E{"Attempt 1\nWait 1200ms"}
+
+    E -->|Success| K
+    E -->|Fail| F{"Attempt 2\nWait 1600ms"}
+
+    F -->|Success| K
+    F -->|Fail| G{"Attempt 3\nWait 2000ms"}
+
+    G -->|Success| K
+    G -->|Fail| H{"Attempt 4\nWait 2400ms"}
+
+    H -->|Success| K
+    H -->|Fail| I["Camera Restore Failed"]
+
+    K --> L["Create new MediaStream"]
+    L --> M["Migrate audio tracks"]
+    M --> N["Replace video track in WebRTC sender"]
+    N --> O["Swap _localStream reference"]
+    O --> P["Detach renderer - null"]
+    P --> Q["Wait 50ms"]
+    Q --> R["Reattach renderer - new stream"]
+    R --> S["Hide Restoring... indicator"]
+```
+
+---
+
+## 11. Authentication Flow
+
+```mermaid
+graph TD
+    A["App Launch"] --> B["Splash Screen"]
+    B --> C["Firebase.initializeApp"]
+    C --> D["Configure Firestore Cache"]
+    D --> E{"SharedPreferences\nisLoggedIn?"}
+
+    E -- true --> F["Load cachedName"]
+    F --> G["Navigate to MainLayout"]
+
+    E -- false --> H["Navigate to AuthScreen"]
+    H --> I{"User Action"}
+
+    I -- Login --> J["signInWithEmailAndPassword"]
+    I -- Signup --> K["createUserWithEmailAndPassword"]
+
+    K --> L["Save username to Firestore\nusers/uid"]
+    J --> M["Fetch username from Firestore"]
+
+    L --> N["Cache isLoggedIn = true\nCache username"]
+    M --> N
+
+    N --> O["pushAndRemoveUntil\nMainLayout"]
+
+    G --> P["Start Heartbeat Timer\nEvery 60 seconds"]
+    P --> Q["Update Firestore isOnline=true\nlastActive: timestamp"]
+```
+
+---
+
+## 12. Firestore Database Schema
+
+```mermaid
+erDiagram
+    USERS {
+        string uid PK
+        string username
+        string email
+        timestamp createdAt
+        boolean isOnline
+        timestamp lastActive
+    }
+
+    CALLS {
+        string callId PK
+        string callerId FK
+        string callerName
+        string receiverId FK
+        string receiverName
+        string status
+        map offer
+        map answer
+        boolean callerAITracking
+        boolean receiverAITracking
+        string lastCaption
+        timestamp captionTimestamp
+        timestamp createdAt
+        timestamp endedAt
+    }
+
+    CANDIDATES {
+        string docId PK
+        string candidate
+        string sdpMid
+        int sdpMLineIndex
+        string type
+    }
+
+    USERS ||--o{ CALLS : "makes/receives"
+    CALLS ||--o{ CANDIDATES : "contains"
+```
+
+---
+
+## 13. Text-to-Sign Animation Pipeline
+
+```mermaid
+graph TD
+    A["User types: HELLO YOU"] --> B["Tokenize by whitespace"]
+    B --> C["tokens = HELLO, YOU"]
+
+    C --> D{"Try load\nhello.json"}
+    D -- Found --> E["Extract frames\nTrim to 1st repetition"]
+    D -- Not Found --> F["Fallback: Spell H-E-L-L-O\nLoad each letter JSON"]
+
+    E --> G["Append frames to sequence"]
+    F --> G
+
+    G --> H["Add 3 empty frames\nVisual pause"]
+
+    H --> I{"Try load\nyou.json"}
+    I -- Found --> J["Extract + trim frames"]
+    I -- Not Found --> K["Spell Y-O-U"]
+
+    J --> L["Append to sequence"]
+    K --> L
+
+    L --> M["AnimationController\nSet duration based on frame count + speed"]
+    M --> N["Start playback"]
+
+    N --> O["Each tick: Interpolate between frames"]
+    O --> P["AnimationPainter draws skeleton"]
+    P --> Q["Canvas: Background + Grid + Pose + Hands + Face"]
+```
+
+---
+
+## 14. Sign-to-Text Module Flow
+
+```mermaid
+graph TD
+    A["SignToTextScreen - initState"] --> B["Load TFLite model + labels"]
+    A --> C["Request camera permission"]
+
+    C -- Granted --> D["Init WebViewController"]
+    D --> E["Enable Android WebView permissions"]
+    E --> F["Register FlutterChannel"]
+    F --> G["Load tracker.html"]
+
+    G --> H["WebView: Start camera"]
+    H --> I["MediaPipe Holistic processes frames"]
+
+    I --> J{"Every 3rd frame"}
+    J --> K["Extract pose - 33 landmarks"]
+    K --> L["Extract left hand - 21 landmarks"]
+    L --> M["Extract right hand - 21 landmarks"]
+    M --> N["Normalize relative to reference joints"]
+    N --> O["225-dim feature vector"]
+
+    O --> P["FlutterChannel.postMessage - JSON"]
+    P --> Q["Dart: _runInference"]
+    Q --> R["TFLite interpreter.run"]
+    R --> S["Get probability array - 56 classes"]
+    S --> T{"max probability > 0.6?"}
+
+    T -- Yes --> U["Display predicted sign\nTeal color + confidence %"]
+    T -- No --> V["Display ?\nGrey color"]
+```
+
+---
+
+## 15. Online Presence System
+
+```mermaid
+stateDiagram-v2
+    [*] --> AppStarted: App opens
+
+    AppStarted --> Online: Update Firestore isOnline=true
+    Online --> HeartbeatTick: Timer fires every 60s
+    HeartbeatTick --> Online: Update lastActive timestamp
+
+    Online --> AppPaused: User switches app
+    AppPaused --> Offline: Update Firestore isOnline=false
+    AppPaused --> Online: User returns to app
+
+    Online --> AppClosed: User closes app
+    AppClosed --> Offline: Update Firestore isOnline=false
+
+    state "Contact List Check" as CLC {
+        [*] --> CheckOnline: Read user document
+        CheckOnline --> IsStale: isOnline=true BUT lastActive > 3min ago
+        IsStale --> ShowOffline: Display as Offline
+        CheckOnline --> IsFresh: isOnline=true AND lastActive < 3min
+        IsFresh --> ShowOnline: Display as Active Now with green dot
+        CheckOnline --> AlreadyOffline: isOnline=false
+        AlreadyOffline --> ShowOffline
+    }
+```
+
+---
+
+## 16. End-to-End Data Pipeline Overview
+
+```mermaid
+graph LR
+    subgraph "Phase 1: Data Collection"
+        A["Webcam"] --> B["MediaPipe\nHolistic"]
+        B --> C["75 Landmarks\nx,y,z"]
+        C --> D["Normalize\n225 features"]
+        D --> E["CSV Export\n200 frames"]
+    end
+
+    subgraph "Phase 2: Model Training"
+        E --> F["Load CSVs\npandas"]
+        F --> G["Label Encode\nsklearn"]
+        G --> H["Train/Test\n80/20 split"]
+        H --> I["Keras DNN\n128-64-32-56"]
+        I --> J["Early Stopping\npatience=5"]
+        J --> K["model.tflite\n163 KB"]
+    end
+
+    subgraph "Phase 3: Mobile Inference"
+        K --> L["Flutter App\ntflite_flutter"]
+        L --> M["WebView runs\ntracker.html"]
+        M --> N["MediaPipe\nextracts landmarks"]
+        N --> O["FlutterChannel\n225 features"]
+        O --> L
+        L --> P["Prediction\n< 100ms latency"]
+    end
+
+    subgraph "Phase 4: Video Call"
+        P --> Q["Firestore\nlastCaption"]
+        Q --> R["Remote User\nCaption Display"]
+        M --> S["VideoSink\nJPEG frames"]
+        S --> T["RTCDataChannel\nUDP proxy"]
+        T --> R
+    end
+```
+
+---
+
+## 17. ICE Candidate Queuing
+
+```mermaid
+graph TD
+    A["ICE Candidate Received"] --> B{"Remote Description\nAlready Set?"}
+    B -- No --> C["Add to pendingCandidates queue"]
+    B -- Yes --> D["peerConnection.addCandidate\nApply immediately"]
+
+    E["Remote Description Set"] --> F["Drain pending queue"]
+    F --> G["FOR EACH candidate in queue:\npeerConnection.addCandidate"]
+    G --> H["Clear pendingCandidates"]
+```
+
+---
+
+## 18. Call Termination Sequence
+
+```mermaid
+sequenceDiagram
+    participant UserA as User A
+    participant Firestore
+    participant UserB as User B
+
+    UserA->>UserA: Tap Red End Call Button
+    UserA->>Firestore: Fire-and-forget: status=ended
+    Note over UserA: Do NOT await network response
+    UserA->>UserA: Show Call Ended SnackBar
+    UserA->>UserA: Navigator.pop - INSTANT screen close
+    UserA->>UserA: Background: dispose streams + connection
+
+    Firestore->>UserB: Snapshot listener: status=ended
+    UserB->>UserB: Show Call Ended SnackBar
+    UserB->>UserB: Navigator.pop - INSTANT screen close
+    UserB->>UserB: Background: dispose streams + connection
+```
+
+---
+
+## 13. Authentication Flow (duplicate)
+
+... (rest omitted for brevity)
+
+---
+
+# End of Document
